@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process';
-import { affine } from './affine.mjs';
+import { affine } from '../../public/affine-clock.js';
 import { clocks, CLOCK_JUMP, draw, END, makeLink, PROFILES, ROUTE_CHANGE, sendAt } from './network.mjs';
 
 const root = new URL('../../', import.meta.url);
@@ -86,6 +86,7 @@ const styles = {
   'hybrid-unfitted': { Clock: withEndpoints(causal(30_000, 0.10, lowJump, (c) => !c.b || c.stats.model.startsWith('median'))) },
   'confirmed-jump': { Clock: confirmJump },
   'reburst': { Clock: confirmJump, reburst: true },
+  'tight-reburst': { Clock: withEndpoints(causal(30_000, 0.10, confirmJump, (c) => c.stats.minRtt < 0.4 && (!c.b || c.stats.model.startsWith('median')))), reburst: true },
   'hybrid-reburst': { Clock: withEndpoints(causal(30_000, 0.10, confirmJump, (c) => !c.b || c.stats.model.startsWith('median'))), reburst: true },
   'hybrid-confirmed': { Clock: withEndpoints(causal(30_000, 0.10, confirmJump, (c) => !c.b || c.stats.model.startsWith('median'))) },
   'fixed-5hz': { interval: () => 200 },
@@ -93,7 +94,7 @@ const styles = {
   'worker-ideal': { worker: true },
   slew: { Clock: Slew },
 };
-const [seedArgument = '24', profileArgument = PROFILES.join(','), variantArgument = Object.keys(styles).join(','), firstSeed = '1'] = process.argv.slice(2);
+const [seedArgument = '24', profileArgument = PROFILES.join(','), variantArgument = Object.keys(styles).join(','), firstSeed = '1', jumpMode = 'jump'] = process.argv.slice(2);
 const profiles = profileArgument.split(',');
 const names = variantArgument.split(',');
 if (names.includes('production')) styles.production = { Clock: (await import('../../public/sync.js')).ClockSync, reburst: true };
@@ -104,7 +105,7 @@ const maximum = (xs) => Math.max(...xs);
 const p95 = (xs) => [...xs].sort((a, b) => a - b)[Math.ceil(xs.length * 0.95) - 1];
 
 function runClient(profile, style, seed, device) {
-  const { exact, stamped, server } = clocks(seed, device, profile);
+  const { exact, stamped, server } = clocks(seed, device, profile, jumpMode !== 'no-jump');
   const worker = style.worker;
   const link = makeLink(seed, device, profile, worker);
   let time = 0;

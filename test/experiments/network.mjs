@@ -14,7 +14,7 @@ export function draw(seed, client, tick, channel) {
   return ((x ^ (x >>> 15)) >>> 0) / 2 ** 32;
 }
 
-export function clocks(seed, device, profile) {
+export function clocks(seed, device, profile, jumps = true) {
   const skew = [0, 123456.789, -98765.4321, 7.5][device];
   const drift = [0, 40, -25, 12][device] + (draw(seed, device, 0, 1) - 0.5) * 10;
   const jump = (seed % 2 ? 15 : 80) * [0, 1, -1, 0][device];
@@ -23,7 +23,7 @@ export function clocks(seed, device, profile) {
   const phase = draw(seed, device, 0, 8) * 2 * Math.PI;
   const exact = (t) => t + skew + drift * 1e-6 * t
     + wander * (Math.sin(t / 10_000 + phase) - Math.sin(phase))
-    + (t >= CLOCK_JUMP ? jump : 0);
+    + (jumps && t >= CLOCK_JUMP ? jump : 0);
   const quantum = profile === 'browser' ? 2 : 0.1;
   // Coarsen the underlying clock before adding an exact, artificial skew.
   const stamped = profile === 'node' ? exact : (t) => Math.floor((exact(t) - skew) / quantum) * quantum + skew;

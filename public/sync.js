@@ -20,6 +20,8 @@
 //
 // serverTime = localTime + offsetAt(localTime)
 
+import { affine } from './affine-clock.js';
+
 const WINDOW_MS = 120_000;
 const ENVELOPE_MS = 30_000; // once drift is modelled
 const ENVELOPE_NO_DRIFT_MS = 8_000; // before: keeps unmodelled drift smear < 0.4 ms
@@ -28,6 +30,10 @@ const BUCKET_MS = 8_000;
 const MAX_DRIFT = 150e-6; // 150 ppm — far beyond any sane crystal
 const JUMP_MARGIN_MS = 3;
 const JUMP_CONFIRM_MS = 3000;
+const STAMP_MARGIN_MS = 0.1;
+// Below this RTT, ordinary crystal drift over one bucket can exceed the
+// whole interval and make the constant-offset bucket intersection empty.
+const TIGHT_RTT_MS = BUCKET_MS * 50e-6;
 
 function median(xs) {
   const s = [...xs].sort((a, b) => a - b);
@@ -73,7 +79,7 @@ export class ClockSync {
     }
     this.jumpCandidate = null;
 
-    this.samples.push({ t, off, rtt, lo: m.s2 - c1, hi: m.s1 - m.c });
+    this.samples.push({ t, off, rtt, lo: m.s2 - c1, hi: m.s1 - m.c, c0: m.c, c1 });
     while (this.samples.length > MAX_SAMPLES || (this.samples.length && this.samples[0].t < t - WINDOW_MS)) {
       this.samples.shift();
     }
@@ -88,7 +94,7 @@ export class ClockSync {
     const k = n < 6 ? n : Math.max(5, Math.ceil(n * 0.3));
     const best = sorted.slice(0, k);
 
-    const tc = this.samples[n - 1].t;
+    let tc = this.samples[n - 1].t;
     let a = median(best.map((s) => s.off));
     let b = 0, model;
 
@@ -152,6 +158,14 @@ export class ClockSync {
       model = b ? 'median + drift' : 'median';
     }
 
+    if (n >= 5 && sorted[0].rtt < TIGHT_RTT_MS && (!b || L > U)) {
+      const fit = affine(this.samples, STAMP_MARGIN_MS, ENVELOPE_MS);
+      if (fit) {
+        ({ a, b, tc, bound } = fit);
+        model = 'causal bounds + drift';
+      }
+    }
+
     this.a = a;
     this.b = b;
     this.tc = tc;
@@ -176,8 +190,7 @@ export class ClockSync {
   }
 
   toLocal(server) {
-    const guess = server - this.a;
-    return server - this.offsetAt(guess);
+    return this.tc + ((server - this.a) - this.tc) / (1 + this.b);
   }
 
   reset() {
