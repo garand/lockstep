@@ -26,6 +26,8 @@ const ENVELOPE_NO_DRIFT_MS = 8_000; // before: keeps unmodelled drift smear < 0.
 const MAX_SAMPLES = 400;
 const BUCKET_MS = 8_000;
 const MAX_DRIFT = 150e-6; // 150 ppm — far beyond any sane crystal
+const JUMP_MARGIN_MS = 3;
+const JUMP_CONFIRM_MS = 3000;
 
 function median(xs) {
   const s = [...xs].sort((a, b) => a - b);
@@ -41,6 +43,7 @@ export class ClockSync {
     this.b = 0; // drift (ms per ms)
     this.tc = 0;
     this.ready = false;
+    this.jumpCandidate = null;
     this.stats = { minRtt: NaN, spread: NaN, samples: 0, driftPpm: 0, offset: 0, model: '—' };
   }
 
@@ -51,20 +54,31 @@ export class ClockSync {
   /** @param m pong {c, s1, s2}; @param c1 local receive time, stamped before parsing */
   onPong(m, c1 = this.now()) {
     const rtt = c1 - m.c - (m.s2 - m.s1);
-    if (!(rtt >= 0) || rtt > 3000) return;
+    if (!(rtt >= 0) || rtt > 3000) return false;
     const off = (m.s1 - m.c + (m.s2 - c1)) / 2;
     const t = (m.c + c1) / 2;
 
-    // Local clock jumped (device slept, tab frozen): forget history.
-    if (this.ready && rtt <= this.stats.minRtt * 3 + 5 && Math.abs(off - this.offsetAt(t)) > 40 + rtt) {
-      this.samples = [];
+    // A large gap between the prediction and the whole new interval is
+    // evidence of a clock step. Wait for a second interval on the same side.
+    const delta = off - this.offsetAt(t);
+    let restarted = false;
+    if (this.ready && Math.abs(delta) > JUMP_MARGIN_MS + rtt / 2) {
+      const sign = Math.sign(delta);
+      if (this.jumpCandidate?.sign !== sign || Math.abs(c1 - this.jumpCandidate.time) > JUMP_CONFIRM_MS) {
+        this.jumpCandidate = { time: c1, sign };
+        return false;
+      }
+      this.reset();
+      restarted = true;
     }
+    this.jumpCandidate = null;
 
     this.samples.push({ t, off, rtt, lo: m.s2 - c1, hi: m.s1 - m.c });
     while (this.samples.length > MAX_SAMPLES || (this.samples.length && this.samples[0].t < t - WINDOW_MS)) {
       this.samples.shift();
     }
     this.fit();
+    return restarted;
   }
 
   fit() {
@@ -169,5 +183,6 @@ export class ClockSync {
   reset() {
     this.samples = [];
     this.ready = false;
+    this.jumpCandidate = null;
   }
 }

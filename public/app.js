@@ -67,7 +67,9 @@ function connect() {
   ws.onmessage = (e) => {
     const recv = localNow(); // stamp before any parsing work
     const m = JSON.parse(e.data);
-    if (m.t === 'pong') sync.onPong(m, recv);
+    if (m.t === 'pong') {
+      if (sync.onPong(m, recv)) startBurst();
+    }
     else if (m.t === 'state') applyState(m);
     else if (m.t === 'error') toast(m.message);
   };
