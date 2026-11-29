@@ -1,0 +1,192 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#0b0d10">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <meta name="description" content="A shared metronome that stays in sync across every device in the room.">
+  <title>Lockstep</title>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%230b0d10'/%3E%3Ccircle cx='11' cy='16' r='4.5' fill='%23ff5b3a'/%3E%3Ccircle cx='21' cy='16' r='4.5' fill='%23ffb224'/%3E%3C/svg%3E">
+  <link rel="stylesheet" href="/style.css">
+  <script type="module" src="/app.js"></script>
+</head>
+<body>
+  <div class="flash" id="flash" aria-hidden="true"></div>
+
+  <main class="app">
+    <header class="top">
+      <div class="brand">
+        <span class="logo" aria-hidden="true"><i></i><i></i></span>
+        <span>Lockstep</span>
+      </div>
+      <div class="status">
+        <span class="pill" id="listeners" title="Devices in this room">
+          <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M5.5 7.5a2.5 2.5 0 1 0 0-5 2.5 2.5 0 0 0 0 5Zm5.5 0a2 2 0 1 0 0-4 2 2 0 0 0 0 4ZM1 13c0-2.2 2-3.8 4.5-3.8S10 10.8 10 13v.5H1V13Zm10.2.5V13c0-1.2-.4-2.3-1.1-3.1.3-.1.6-.1.9-.1 2.1 0 3.9 1.3 3.9 3.2v.5h-3.7Z" fill="currentColor"/></svg>
+          <span id="listenerCount">–</span>
+        </span>
+        <button class="pill sync" id="syncChip" data-level="wait" aria-controls="syncDetails">
+          <i aria-hidden="true"></i><span id="syncText">Connecting</span>
+        </button>
+      </div>
+    </header>
+
+    <div class="col col-main">
+    <section class="stage" id="stage" data-accent="beat" aria-live="off">
+      <div class="dial" id="dial">
+        <div class="ring" id="ring" aria-hidden="true"></div>
+        <div class="dial-inner">
+          <div class="beatnum" id="beatNum">–</div>
+          <div class="barnum" id="barNum">Ready</div>
+        </div>
+      </div>
+      <div class="dots" id="dots" aria-hidden="true"></div>
+    </section>
+
+    <button class="play" id="playBtn" aria-label="Start metronome">
+      <svg class="i-play" viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5.5v13a1 1 0 0 0 1.5.86l10.5-6.5a1 1 0 0 0 0-1.72L9.5 4.64A1 1 0 0 0 8 5.5Z" fill="currentColor"/></svg>
+      <svg class="i-stop" viewBox="0 0 24 24" aria-hidden="true"><rect x="6" y="6" width="12" height="12" rx="2.5" fill="currentColor"/></svg>
+      <span id="playLabel">Start</span>
+    </button>
+    <p class="lock-note" id="lockNote" hidden></p>
+
+    <section class="card tempo" aria-label="Tempo">
+      <div class="tempo-row">
+        <button class="round" id="bpmDown" aria-label="Slower">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 12h12" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/></svg>
+        </button>
+        <label class="bpm" for="bpmInput">
+          <input id="bpmInput" inputmode="decimal" autocomplete="off" aria-label="Beats per minute" value="120">
+          <span>BPM</span>
+        </label>
+        <button class="round" id="bpmUp" aria-label="Faster">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 12h12M12 6v12" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/></svg>
+        </button>
+      </div>
+      <input type="range" id="bpmRange" min="30" max="300" step="1" value="120" aria-label="Tempo slider">
+      <div class="tempo-foot">
+        <button class="btn" id="tapBtn">Tap tempo</button>
+        <div class="stepper" role="group" aria-label="Beats per bar">
+          <span class="label">Beats / bar</span>
+          <button id="bpbDown" aria-label="Fewer beats per bar">−</button>
+          <output id="bpb">4</output>
+          <button id="bpbUp" aria-label="More beats per bar">+</button>
+        </div>
+      </div>
+    </section>
+
+    </div>
+
+    <div class="col col-side">
+    <section class="card device" aria-label="This device">
+      <div class="card-head">
+        <h2>This device</h2>
+        <button class="sound-toggle" id="soundBtn" aria-pressed="false">
+          <svg class="i-on" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9.5v5h3.5L12 19V5L7.5 9.5H4Z" fill="currentColor"/><path d="M15.5 8.5a5 5 0 0 1 0 7M18 6a8.5 8.5 0 0 1 0 12" stroke="currentColor" stroke-width="1.8" fill="none" stroke-linecap="round"/></svg>
+          <svg class="i-off" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9.5v5h3.5L12 19V5L7.5 9.5H4Z" fill="currentColor"/><path d="m16 9.5 5 5m0-5-5 5" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>
+          <span id="soundLabel">Sound off</span>
+        </button>
+      </div>
+
+      <div class="field">
+        <span class="label">Volume</span>
+        <input type="range" id="volume" min="0" max="1" step="0.01" aria-label="Volume">
+      </div>
+      <div class="field">
+        <span class="label">Sound</span>
+        <div class="seg" id="voiceSeg" role="radiogroup" aria-label="Click sound">
+          <button data-v="click" role="radio">Click</button>
+          <button data-v="wood" role="radio">Wood</button>
+          <button data-v="beep" role="radio">Beep</button>
+        </div>
+      </div>
+      <div class="field">
+        <span class="label">Subdivide</span>
+        <div class="seg" id="subSeg" role="radiogroup" aria-label="Subdivision">
+          <button data-v="1" role="radio" title="Quarter notes">1</button>
+          <button data-v="2" role="radio" title="Eighth notes">2</button>
+          <button data-v="3" role="radio" title="Triplets">3</button>
+          <button data-v="4" role="radio" title="Sixteenth notes">4</button>
+        </div>
+      </div>
+      <div class="field">
+        <span class="label">Screen flash</span>
+        <button class="switch" id="flashBtn" role="switch" aria-checked="false" aria-label="Flash the screen on every beat"><i></i></button>
+      </div>
+    </section>
+
+    <section class="card share" aria-label="Invite">
+      <div class="share-grid">
+        <a class="qr" id="qrLink" target="_blank" rel="noopener"><img id="qr" alt="QR code to join this room" width="120" height="120"></a>
+        <div class="share-body">
+          <h2>Bring everyone in</h2>
+          <p class="muted">Scan or open the link on any device on the same network.</p>
+          <div class="url-row">
+            <code id="shareUrl">…</code>
+            <button class="btn small" id="copyBtn">Copy</button>
+          </div>
+        </div>
+      </div>
+      <div class="share-foot">
+        <form class="room-form" id="roomForm">
+          <label class="label" for="roomInput">Room</label>
+          <input id="roomInput" maxlength="32" autocomplete="off" spellcheck="false">
+          <button class="btn small" type="submit">Go</button>
+          <button class="btn small ghost" type="button" id="newRoomBtn">New</button>
+        </form>
+        <button class="btn small" id="lockBtn">Lock controls</button>
+      </div>
+    </section>
+
+    <details class="card sync-card" id="syncDetails">
+      <summary>
+        <h2>Sync details</h2>
+        <svg class="chev" viewBox="0 0 24 24" aria-hidden="true"><path d="m7 10 5 5 5-5" stroke="currentColor" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round"/></svg>
+      </summary>
+      <div class="clock" aria-label="Shared clock">
+        <span class="label">Shared clock</span>
+        <output id="clock">--:--:--.---</output>
+        <p class="muted small">Photograph two screens together — these digits should match to the millisecond.</p>
+      </div>
+      <dl class="stats">
+        <div><dt>Device clock vs server</dt><dd id="stOffset">–</dd></div>
+        <div><dt>Best round trip</dt><dd id="stRtt">–</dd></div>
+        <div><dt>Worst-case error</dt><dd id="stBound">–</dd></div>
+        <div><dt>Sample spread</dt><dd id="stSpread">–</dd></div>
+        <div><dt>Drift</dt><dd id="stDrift">–</dd></div>
+        <div><dt>Model</dt><dd id="stModel">–</dd></div>
+        <div><dt>Audio clock</dt><dd id="stAudio">–</dd></div>
+        <div><dt>Output latency</dt><dd id="stOut">–</dd></div>
+      </dl>
+      <div class="calib">
+        <div class="calib-head">
+          <span class="label">Extra output delay</span>
+          <div class="stepper compact" role="group" aria-label="Extra output delay compensation">
+            <button data-lat="-5" aria-label="Minus 5 milliseconds">−5</button>
+            <button data-lat="-1" aria-label="Minus 1 millisecond">−1</button>
+            <output id="latency">0 ms</output>
+            <button data-lat="1" aria-label="Plus 1 millisecond">+1</button>
+            <button data-lat="5" aria-label="Plus 5 milliseconds">+5</button>
+          </div>
+        </div>
+        <p class="muted small">Browsers can't always see delay added after the sound leaves them — Bluetooth speakers and headphones typically add 100–250&nbsp;ms. Put this device next to one on wired or built-in speakers and nudge until the two clicks fuse into one.</p>
+      </div>
+    </details>
+    </div>
+  </main>
+
+  <div class="join" id="join" role="dialog" aria-modal="true" aria-labelledby="joinTitle">
+    <div class="join-card">
+      <span class="logo big" aria-hidden="true"><i></i><i></i></span>
+      <h1 id="joinTitle">Lockstep</h1>
+      <p>One beat, every device, the same instant.</p>
+      <p class="join-room">Room <b id="joinRoom">main</b> · <span id="joinCount">connecting…</span></p>
+      <button class="play" id="joinSound">Join with sound</button>
+      <button class="btn ghost wide" id="joinSilent">Watch silently</button>
+    </div>
+  </div>
+
+  <div class="toast" id="toast" role="status" aria-live="polite"></div>
+</body>
+</html>

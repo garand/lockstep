@@ -1,0 +1,173 @@
+// Clock synchronisation against the server.
+//
+// Every ping/pong exchange (client send c0, server receive s1, server send s2,
+// client receive c1) proves two hard facts about the true offset θ, because
+// network delays can never be negative:
+//
+//     s2 - c1  <=  θ  <=  s1 - c0
+//
+// Intersecting those intervals across many exchanges converges on θ from both
+// sides independently: the single fastest uplink packet sets the upper bound
+// and the single fastest downlink packet sets the lower bound, even if they
+// came from different exchanges. The half-width of the intersection is a
+// guaranteed worst-case error, not an estimate.
+//
+// Crystal oscillators drift (typically 1–50 ppm), so over longer windows the
+// offset is modelled as a line; the drift is fitted from the cleanest samples
+// and removed before intersecting. If the intervals ever stop overlapping
+// (clock jump, bad drift estimate) it falls back to the fastest-round-trip
+// median, NTP style.
+//
+// serverTime = localTime + offsetAt(localTime)
+
+const WINDOW_MS = 120_000;
+const ENVELOPE_MS = 30_000; // once drift is modelled
+const ENVELOPE_NO_DRIFT_MS = 8_000; // before: keeps unmodelled drift smear < 0.4 ms
+const MAX_SAMPLES = 400;
+const BUCKET_MS = 8_000;
+const MAX_DRIFT = 150e-6; // 150 ppm — far beyond any sane crystal
+
+function median(xs) {
+  const s = [...xs].sort((a, b) => a - b);
+  const m = s.length >> 1;
+  return s.length % 2 ? s[m] : (s[m - 1] + s[m]) / 2;
+}
+
+export class ClockSync {
+  constructor(now) {
+    this.now = now;
+    this.samples = [];
+    this.a = 0; // offset at tc
+    this.b = 0; // drift (ms per ms)
+    this.tc = 0;
+    this.ready = false;
+    this.stats = { minRtt: NaN, spread: NaN, samples: 0, driftPpm: 0, offset: 0, model: '—' };
+  }
+
+  makePing() {
+    return { t: 'ping', c: this.now() };
+  }
+
+  /** @param m pong {c, s1, s2}; @param c1 local receive time, stamped before parsing */
+  onPong(m, c1 = this.now()) {
+    const rtt = c1 - m.c - (m.s2 - m.s1);
+    if (!(rtt >= 0) || rtt > 3000) return;
+    const off = (m.s1 - m.c + (m.s2 - c1)) / 2;
+    const t = (m.c + c1) / 2;
+
+    // Local clock jumped (device slept, tab frozen): forget history.
+    if (this.ready && rtt <= this.stats.minRtt * 3 + 5 && Math.abs(off - this.offsetAt(t)) > 40 + rtt) {
+      this.samples = [];
+    }
+
+    this.samples.push({ t, off, rtt, lo: m.s2 - c1, hi: m.s1 - m.c });
+    while (this.samples.length > MAX_SAMPLES || (this.samples.length && this.samples[0].t < t - WINDOW_MS)) {
+      this.samples.shift();
+    }
+    this.fit();
+  }
+
+  fit() {
+    const n = this.samples.length;
+    if (!n) return;
+    const sorted = [...this.samples].sort((x, y) => x.rtt - y.rtt);
+    const k = n < 6 ? n : Math.max(5, Math.ceil(n * 0.3));
+    const best = sorted.slice(0, k);
+
+    const tc = this.samples[n - 1].t;
+    let a = median(best.map((s) => s.off));
+    let b = 0, model;
+
+    // Drift: bucket the window, intersect each bucket's intervals (tight even
+    // on a noisy network), then fit a weighted line through bucket centres.
+    const buckets = new Map();
+    for (const s of this.samples) {
+      const key = Math.floor(s.t / BUCKET_MS);
+      let bk = buckets.get(key);
+      if (!bk) buckets.set(key, (bk = { L: -Infinity, U: Infinity, tSum: 0, n: 0 }));
+      bk.L = Math.max(bk.L, s.lo);
+      bk.U = Math.min(bk.U, s.hi);
+      bk.tSum += s.t;
+      bk.n++;
+    }
+    const pts = [];
+    for (const bk of buckets.values()) {
+      if (bk.n >= 4 && bk.L <= bk.U) {
+        const half = (bk.U - bk.L) / 2;
+        pts.push({ t: bk.tSum / bk.n, m: (bk.L + bk.U) / 2, w: 1 / (half + 0.05) ** 2 });
+      }
+    }
+    if (pts.length >= 3 && pts.at(-1).t - pts[0].t >= 30_000) {
+      let W = 0, Tm = 0, Mm = 0;
+      for (const p of pts) {
+        W += p.w;
+        Tm += p.w * p.t;
+        Mm += p.w * p.m;
+      }
+      Tm /= W;
+      Mm /= W;
+      let num = 0, den = 0;
+      for (const p of pts) {
+        num += p.w * (p.t - Tm) * (p.m - Mm);
+        den += p.w * (p.t - Tm) ** 2;
+      }
+      b = den > 0 ? Math.max(-MAX_DRIFT, Math.min(MAX_DRIFT, num / den)) : 0;
+      if (b === 0) b = Number.MIN_VALUE; // "modelled, and it's zero"
+      a = Mm + b * (tc - Tm);
+    }
+
+    // Interval intersection over the recent window, in the drift-free frame.
+    const tLast = this.samples[n - 1].t;
+    let L = -Infinity, U = Infinity, tFirst = tLast;
+    for (const s of this.samples) {
+      if (s.t < tLast - (b ? ENVELOPE_MS : ENVELOPE_NO_DRIFT_MS)) continue;
+      tFirst = Math.min(tFirst, s.t);
+      const d = b * (s.t - tc);
+      if (s.lo - d > L) L = s.lo - d;
+      if (s.hi - d < U) U = s.hi - d;
+    }
+    let bound;
+    if (L <= U) {
+      a = (L + U) / 2;
+      // Honest worst case: interval half-width plus whatever drift could be
+      // left uncorrected across the window (50 ppm unmodelled, 8 ppm residual).
+      bound = (U - L) / 2 + (b ? 8e-6 : 50e-6) * (tLast - tFirst);
+      model = b ? 'bounds + drift' : 'bounds';
+    } else {
+      bound = sorted[0].rtt / 2;
+      model = b ? 'median + drift' : 'median';
+    }
+
+    this.a = a;
+    this.b = b;
+    this.tc = tc;
+    this.ready = n >= 5;
+    this.stats = {
+      bound,
+      minRtt: sorted[0].rtt,
+      spread: median(best.map((s) => Math.abs(s.off - (a + b * (s.t - tc))))),
+      samples: n,
+      driftPpm: b * 1e6,
+      offset: this.offsetAt(this.now()),
+      model,
+    };
+  }
+
+  offsetAt(t) {
+    return this.a + this.b * (t - this.tc);
+  }
+
+  serverNow(local = this.now()) {
+    return local + this.offsetAt(local);
+  }
+
+  toLocal(server) {
+    const guess = server - this.a;
+    return server - this.offsetAt(guess);
+  }
+
+  reset() {
+    this.samples = [];
+    this.ready = false;
+  }
+}

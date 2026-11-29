@@ -1,0 +1,16 @@
+{
+  "name": "lockstep",
+  "version": "1.0.0",
+  "description": "A shared, sample-accurate metronome that stays in sync across every device in the room.",
+  "type": "module",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js",
+    "test": "node test/sync-test.mjs"
+  },
+  "engines": { "node": ">=18" },
+  "dependencies": {
+    "qrcode": "^1.5.4",
+    "ws": "^8.18.0"
+  }
+}
