@@ -144,7 +144,7 @@ function runClient(profile, style, seed, device) {
     }
     time = t;
     const error = clock.ready ? clock.serverNow(exact(t)) - server(t) : NaN;
-    measurements.push({ error, bound: clock.stats.bound });
+    measurements.push({ error, bound: clock.boundAt?.(exact(t)) ?? clock.stats.bound });
   }
   return { measurements, pings };
 }

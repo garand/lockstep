@@ -6,9 +6,9 @@
 // server run on the same machine, true offset is known: performance.timeOrigin
 // + performance.now() reads the same system clock in both processes.
 //
-//   node test/sync-test.mjs [jitterMs=20] [seconds=12] [pingMs=250]
+//   node test/sync-test.mjs [jitterMs=20] [seconds=12] [pingMs=250] [--compare]
 
-import { spawn } from 'node:child_process';
+import { execFileSync, spawn } from 'node:child_process';
 import { performance } from 'node:perf_hooks';
 import WebSocket from 'ws';
 import { ClockSync } from '../public/sync.js';
@@ -23,6 +23,13 @@ const DRIFTS = [0, 40, -25, 12];
 const T0 = performance.now();
 const PING_MS = Number(process.argv[4] ?? 250);
 const trueNow = () => performance.timeOrigin + performance.now();
+let Baseline;
+if (process.argv.includes('--compare')) {
+  const source = execFileSync('git', ['show', 'f94335d:public/sync.js'], {
+    cwd: new URL('../', import.meta.url), encoding: 'utf8',
+  });
+  ({ ClockSync: Baseline } = await import('data:text/javascript;base64,' + Buffer.from(source).toString('base64')));
+}
 
 const server = spawn(process.execPath, ['server.js'], {
   cwd: new URL('..', import.meta.url).pathname,
@@ -40,14 +47,18 @@ const check = (ok, msg) => {
 function makeClient(skew, i) {
   return new Promise((resolve) => {
     const drift = DRIFTS[i] * 1e-6;
-    const now = () => trueNow() + skew + (performance.now() - T0) * drift;
+    const localAt = (t) => t + skew + (t - performance.timeOrigin - T0) * drift;
+    const now = () => localAt(trueNow());
     const sync = new ClockSync(now);
     const ws = new WebSocket(`ws://127.0.0.1:${PORT}/ws?room=test&id=c${skew}`);
-    const c = { skew, sync, ws, state: null, states: [] };
+    const c = { skew, sync, ws, state: null, states: [], localAt, baseline: Baseline && new Baseline(now) };
     ws.on('message', (data) => {
       const recv = now();
       const m = JSON.parse(data);
-      if (m.t === 'pong') sync.onPong(m, recv);
+      if (m.t === 'pong') {
+        sync.onPong(m, recv);
+        c.baseline?.onPong(m, recv);
+      }
       if (m.t === 'state') {
         c.state = m;
         c.states.push(m);
@@ -62,23 +73,46 @@ function makeClient(skew, i) {
 
 console.log(`\nClock sync: ${SKEWS.length} clients, drift ${DRIFTS.join('/')} ppm, simulated jitter 0–${JITTER} ms each way, ${SECONDS}s\n`);
 const clients = await Promise.all(SKEWS.map((s, i) => makeClient(s, i)));
+const paired = { baseline: [], sync: [] };
+const measureFrom = trueNow() + Math.max(0, SECONDS * 1000 - 40000);
+const compareTimer = Baseline && setInterval(() => {
+  const t = trueNow();
+  if (t < measureFrom || clients.some((c) => !c.sync.ready || !c.baseline.ready)) return;
+  for (const [key, rows] of Object.entries(paired)) {
+    const errors = clients.map((c) => c[key].serverNow(c.localAt(t)) - t);
+    rows.push(Math.max(...errors) - Math.min(...errors));
+  }
+}, 100);
 await new Promise((r) => setTimeout(r, SECONDS * 1000));
+if (compareTimer) {
+  clearInterval(compareTimer);
+  for (const [key, rows] of Object.entries(paired)) {
+    if (!rows.length) continue;
+    const mean = rows.reduce((sum, value) => sum + value, 0) / rows.length;
+    console.log(`  ${key}: ${rows.length} paired observations, mean ${mean.toFixed(3)} ms, worst ${Math.max(...rows).toFixed(3)} ms`);
+  }
+}
 
 const errors = [];
+const bounds = [];
 for (const c of clients) {
   // Estimated server time vs. true server time at the same instant.
-  const err = c.sync.serverNow(c.sync.now()) - trueNow();
+  const time = trueNow();
+  const local = c.localAt(time);
+  const err = c.sync.serverNow(local) - time;
   errors.push(err);
   const s = c.sync.stats;
+  const bound = c.sync.boundAt(local);
+  bounds.push(bound);
   console.log(
     `  client skew ${String(c.skew).padStart(12)} ms → error ${err.toFixed(3).padStart(7)} ms` +
-      `   (bound ±${s.bound.toFixed(2)}, best RTT ${s.minRtt.toFixed(2)} ms, drift ${s.driftPpm.toFixed(1)} ppm, ${s.model})`,
+      `   (bound ±${bound.toFixed(2)}, best RTT ${s.minRtt.toFixed(2)} ms, drift ${s.driftPpm.toFixed(1)} ppm, ${s.model})`,
   );
 }
 const worstPair = Math.max(...errors) - Math.min(...errors);
 const limit = JITTER ? 1.5 : 0.3;
 check(errors.every((e) => Math.abs(e) < limit), `every client within ±${limit} ms of server time`);
-check(clients.every((c, i) => Math.abs(errors[i]) <= c.sync.stats.bound), 'every error is inside its reported worst-case bound');
+check(errors.every((e, i) => Math.abs(e) <= bounds[i]), 'every error is inside its reported bound');
 check(worstPair < limit, `worst device-to-device disagreement ${worstPair.toFixed(3)} ms`);
 
 console.log('\nTempo map\n');

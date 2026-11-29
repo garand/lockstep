@@ -9,8 +9,8 @@
 // Intersecting those intervals across many exchanges converges on θ from both
 // sides independently: the single fastest uplink packet sets the upper bound
 // and the single fastest downlink packet sets the lower bound, even if they
-// came from different exchanges. The half-width of the intersection is a
-// guaranteed worst-case error, not an estimate.
+// came from different exchanges. Timestamp precision and clock rate limit
+// how much those observations constrain the clock at a later instant.
 //
 // Crystal oscillators drift (typically 1–50 ppm), so over longer windows the
 // offset is modelled as a line; the drift is fitted from the cleanest samples
@@ -138,30 +138,24 @@ export class ClockSync {
 
     // Interval intersection over the recent window, in the drift-free frame.
     const tLast = this.samples[n - 1].t;
-    let L = -Infinity, U = Infinity, tFirst = tLast;
+    let L = -Infinity, U = Infinity;
     for (const s of this.samples) {
       if (s.t < tLast - (b ? ENVELOPE_MS : ENVELOPE_NO_DRIFT_MS)) continue;
-      tFirst = Math.min(tFirst, s.t);
       const d = b * (s.t - tc);
       if (s.lo - d > L) L = s.lo - d;
       if (s.hi - d < U) U = s.hi - d;
     }
-    let bound;
     if (L <= U) {
       a = (L + U) / 2;
-      // Honest worst case: interval half-width plus whatever drift could be
-      // left uncorrected across the window (50 ppm unmodelled, 8 ppm residual).
-      bound = (U - L) / 2 + (b ? 8e-6 : 50e-6) * (tLast - tFirst);
       model = b ? 'bounds + drift' : 'bounds';
     } else {
-      bound = sorted[0].rtt / 2;
       model = b ? 'median + drift' : 'median';
     }
 
     if (n >= 5 && sorted[0].rtt < TIGHT_RTT_MS && (!b || L > U)) {
       const fit = affine(this.samples, STAMP_MARGIN_MS, ENVELOPE_MS);
       if (fit) {
-        ({ a, b, tc, bound } = fit);
+        ({ a, b, tc } = fit);
         model = 'causal bounds + drift';
       }
     }
@@ -170,8 +164,24 @@ export class ClockSync {
     this.b = b;
     this.tc = tc;
     this.ready = n >= 5;
+
+    // Bound the error of the estimate we actually chose. A median need not
+    // be anywhere near the midpoint of the minimum-RTT exchange.
+    const latest = this.samples[n - 1];
+    this.boundTime = latest.c1;
+    let lower = -Infinity, upper = Infinity;
+    for (const s of this.samples) {
+      if (s.c1 < latest.c1 - ENVELOPE_NO_DRIFT_MS) continue;
+      lower = Math.max(lower, s.lo - STAMP_MARGIN_MS - MAX_DRIFT * Math.abs(latest.c1 - s.c1));
+      upper = Math.min(upper, s.hi + STAMP_MARGIN_MS + MAX_DRIFT * Math.abs(latest.c1 - s.c0));
+    }
+    if (lower > upper) {
+      lower = latest.lo - STAMP_MARGIN_MS;
+      upper = latest.hi + STAMP_MARGIN_MS + MAX_DRIFT * (latest.c1 - latest.c0);
+    }
+    const estimate = this.offsetAt(latest.c1);
     this.stats = {
-      bound,
+      bound: Math.max(Math.abs(estimate - lower), Math.abs(estimate - upper)),
       minRtt: sorted[0].rtt,
       spread: median(best.map((s) => Math.abs(s.off - (a + b * (s.t - tc))))),
       samples: n,
@@ -187,6 +197,11 @@ export class ClockSync {
 
   serverNow(local = this.now()) {
     return local + this.offsetAt(local);
+  }
+
+  boundAt(local = this.now()) {
+    if (!this.ready) return NaN;
+    return this.stats.bound + (MAX_DRIFT + Math.abs(this.b)) * Math.abs(local - this.boundTime);
   }
 
   toLocal(server) {

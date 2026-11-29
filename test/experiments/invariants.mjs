@@ -43,8 +43,19 @@ assert.equal(sync.onPong(afterJump, afterJump.c1), true);
 assert.equal(sync.ready, false);
 assert.equal(sync.samples.length, 1);
 
+const smallStep = new ClockSync(() => 8000);
+for (let i = 0; i < 8; i++) {
+  const oldPacket = packet(1, 0.1, 0.1, 1000 + 500 * i);
+  smallStep.onPong(oldPacket, oldPacket.c1);
+}
+smallStep.onPong(p, c1);
+assert.ok(smallStep.boundAt(c1) >= Math.abs(smallStep.offsetAt(c1)));
+assert.ok(smallStep.boundAt(c1 + 500) > smallStep.boundAt(c1));
+
 const drift = Object.assign(sync, { a: 1_794_758_400_000, b: 150e-6, tc: 100 });
 const target = drift.serverNow(200_000);
+Object.assign(old, { a: drift.a, b: drift.b, tc: drift.tc });
+assert.ok(Math.abs(old.toLocal(target) - 200_000) > 0.004);
 assert.ok(Math.abs(drift.toLocal(target) - 200_000) < 0.0003);
 
 let now = 0;

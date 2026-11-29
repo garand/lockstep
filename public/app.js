@@ -706,7 +706,7 @@ function renderStatus() {
   const chip = $('#syncChip');
   const text = $('#syncText');
   const st = sync.stats;
-  const bound = st.bound;
+  const bound = sync.boundAt();
   let level = 'wait';
   let label = 'Connecting';
   if (connected && !sync.ready) label = 'Syncing';

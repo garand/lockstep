@@ -23,7 +23,9 @@ rooms. Anyone can control a room unless someone hits **Lock controls**.
    Intersecting those intervals over many pings converges from both sides at
    once. The fastest uplink packet and the fastest downlink packet each tighten
    one side. Crystal drift between devices is measured and corrected. The
-   **Worst-case error** shown in the UI is a true bound, not a guess.
+   The UI estimates the clock error using the ping/pong timing constraints,
+   a 150 ppm rate limit and a 0.1 ms timestamp allowance. A clock jump or
+   coarser browser timestamps can exceed that estimate.
 3. **Audio-hardware scheduling.** Clicks are handed to the Web Audio thread
    ~200 ms ahead, at exact sample positions. The page maps server time onto
    the sound card's own clock with `AudioContext.getOutputTimestamp()`, which
