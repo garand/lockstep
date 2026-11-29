@@ -22,7 +22,7 @@ rooms. Anyone can control a room unless someone hits **Lock controls**.
    `s2 − c1 ≤ offset ≤ s1 − c0`, because network delay can't be negative.
    Intersecting those intervals over many pings converges from both sides at
    once. The fastest uplink packet and the fastest downlink packet each tighten
-   one side. Crystal drift between devices is measured and corrected. The
+   one side. Crystal drift between devices is measured and corrected.
    The UI estimates the clock error using the ping/pong timing constraints,
    a 150 ppm rate limit and a 0.1 ms timestamp allowance. A clock jump or
    coarser browser timestamps can exceed that estimate.
@@ -53,6 +53,11 @@ Delay added *after* the browser, mostly **Bluetooth** speakers and headphones
 open **Sync details → Extra output delay** and nudge it until the click merges
 with a device that uses wired or built-in speakers. The setting is saved per
 device.
+
+`test/experiments/` holds a virtual-time network simulator that compares
+clock-sync variants side by side over many seeds (tight links, Wi-Fi, loaded
+Wi-Fi, uneven paths, oscillator wander, coarse browser timers). See
+[`test/experiments/REPORT.md`](test/experiments/REPORT.md) for the results.
 
 Testing aids: `?skew=12345` fakes a wrong device clock, and
 `SIM_JITTER_MS=20 npm start` adds random network delay.
